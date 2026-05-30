@@ -1,8 +1,10 @@
 import time
 import logging
+import uuid
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from typing import Optional, List
 from agent import build_agent_executor, TOOLS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -52,3 +54,35 @@ def clear_memory():
     """Clear conversation history — start fresh session."""
     executor.memory.clear()
     return {"status": "memory cleared"}
+
+
+# ── OpenAI-compatible endpoint — lets Open WebUI treat this as a model ────────
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+class ChatRequest(BaseModel):
+    model: Optional[str] = "langchain-agent"
+    messages: List[ChatMessage]
+
+@app.post("/v1/chat/completions")
+def chat_completions(body: ChatRequest):
+    question = body.messages[-1].content
+    start = time.time()
+    result = executor.invoke({"input": question})
+    duration = round((time.time() - start) * 1000)
+    logging.info(f"openai-compat question={question!r} duration={duration}ms")
+    return {
+        "id": f"chatcmpl-{uuid.uuid4().hex[:8]}",
+        "object": "chat.completion",
+        "model": "langchain-agent",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": result["output"]},
+            "finish_reason": "stop"
+        }]
+    }
+
+@app.get("/v1/models")
+def list_models():
+    return {"data": [{"id": "langchain-agent", "object": "model"}]}
